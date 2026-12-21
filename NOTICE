@@ -1,0 +1,12 @@
+Doimus Charge Planner — NOTICE
+
+Starter reference: evcc
+    https://github.com/evcc-io/evcc
+Upstream is licensed under the MIT License.
+
+Referred to evcc as a starting reference and extended for Doimus with solar-surplus planning from the hub forecast, EV SoC target handling, manual-override pause and a plain-language Intelligence status card. No upstream code included.
+
+The implementation was written independently for the Doimus plugin SDK: no
+upstream source code, configuration or assets were copied or adapted. This
+repository is licensed under the MIT License (see LICENSE.md), aligned with
+the upstream MIT licence.

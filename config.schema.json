@@ -1,0 +1,66 @@
+{
+  "schema": {
+    "type": "object",
+    "properties": {
+      "pv_kwp": {
+        "type": "number",
+        "title": "Solar array size (kWp)",
+        "default": 3,
+        "minimum": 0.1,
+        "maximum": 100,
+        "description": "Installed solar capacity used to turn the forecast into expected watts."
+      },
+      "house_load_w": {
+        "type": "number",
+        "title": "Household load (W)",
+        "default": 300,
+        "minimum": 0,
+        "maximum": 10000,
+        "description": "Estimated normal consumption subtracted from solar production to find surplus."
+      },
+      "min_surplus_w": {
+        "type": "number",
+        "title": "Start charging at surplus (W)",
+        "default": 1400,
+        "minimum": 0,
+        "maximum": 20000,
+        "description": "Minimum expected surplus before charging is started."
+      },
+      "stop_surplus_w": {
+        "type": "number",
+        "title": "Stop charging below surplus (W)",
+        "default": 900,
+        "minimum": 0,
+        "maximum": 20000,
+        "advanced": true,
+        "description": "Surplus below this value stops an active charging session; lower than the start threshold to avoid rapid switching."
+      },
+      "target_soc_percent": {
+        "type": "number",
+        "title": "Target state of charge (%)",
+        "default": 80,
+        "minimum": 20,
+        "maximum": 100,
+        "description": "Stop charging once the EV Charging estimate reaches this level."
+      },
+      "interval_seconds": {
+        "type": "integer",
+        "title": "Check interval (seconds)",
+        "default": 120,
+        "minimum": 30,
+        "maximum": 3600,
+        "advanced": true
+      },
+      "override_minutes": {
+        "type": "integer",
+        "title": "Respect hand changes for (minutes)",
+        "default": 30,
+        "minimum": 0,
+        "maximum": 480,
+        "advanced": true,
+        "description": "How long a charger switched by hand is left alone."
+      }
+    },
+    "required": []
+  }
+}
