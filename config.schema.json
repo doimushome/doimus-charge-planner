@@ -2,12 +2,23 @@
   "schema": {
     "type": "object",
     "properties": {
+      "charging_mode": {
+        "type": "string",
+        "title": "Planning mode",
+        "default": "solar",
+        "oneOf": [
+          { "title": "Solar surplus", "enum": ["solar"] },
+          { "title": "Charge by departure time", "enum": ["departure"] }
+        ],
+        "description": "Solar surplus follows the hub's solar forecast; departure charges to the target by a set time, using cheap hours when configured."
+      },
       "pv_kwp": {
         "type": "number",
         "title": "Solar array size (kWp)",
         "default": 3,
         "minimum": 0.1,
         "maximum": 100,
+        "showWhen": { "field": "charging_mode", "equals": "solar" },
         "description": "Installed solar capacity used to turn the forecast into expected watts."
       },
       "house_load_w": {
@@ -16,6 +27,7 @@
         "default": 300,
         "minimum": 0,
         "maximum": 10000,
+        "showWhen": { "field": "charging_mode", "equals": "solar" },
         "description": "Estimated normal consumption subtracted from solar production to find surplus."
       },
       "min_surplus_w": {
@@ -24,6 +36,7 @@
         "default": 1400,
         "minimum": 0,
         "maximum": 20000,
+        "showWhen": { "field": "charging_mode", "equals": "solar" },
         "description": "Minimum expected surplus before charging is started."
       },
       "stop_surplus_w": {
@@ -33,6 +46,7 @@
         "minimum": 0,
         "maximum": 20000,
         "advanced": true,
+        "showWhen": { "field": "charging_mode", "equals": "solar" },
         "description": "Surplus below this value stops an active charging session; lower than the start threshold to avoid rapid switching."
       },
       "target_soc_percent": {
@@ -42,6 +56,57 @@
         "minimum": 20,
         "maximum": 100,
         "description": "Stop charging once the EV Charging estimate reaches this level."
+      },
+      "departure_time": {
+        "type": "string",
+        "title": "Departure time",
+        "default": "07:30",
+        "placeholder": "07:30",
+        "showWhen": { "field": "charging_mode", "equals": "departure" },
+        "description": "Local HH:MM — the car is ready to this target by this time each day."
+      },
+      "battery_kwh": {
+        "type": "number",
+        "title": "Car battery size (kWh)",
+        "default": 60,
+        "minimum": 5,
+        "maximum": 200,
+        "showWhen": { "field": "charging_mode", "equals": "departure" },
+        "description": "Usable battery capacity used to estimate the needed charging time."
+      },
+      "charger_power_kw": {
+        "type": "number",
+        "title": "Charger power (kW)",
+        "default": 7.4,
+        "minimum": 1,
+        "maximum": 50,
+        "showWhen": { "field": "charging_mode", "equals": "departure" },
+        "description": "Approximate charging power used to size the needed time."
+      },
+      "cheap_hours": {
+        "type": "string",
+        "title": "Cheap hours",
+        "default": "22:00-06:00",
+        "showWhen": { "field": "charging_mode", "equals": "departure" },
+        "description": "Local cheap-tariff window(s), comma-separated. Charging starts here when set; leave empty to charge just in time."
+      },
+      "buffer_minutes": {
+        "type": "integer",
+        "title": "Departure buffer (minutes)",
+        "default": 10,
+        "minimum": 0,
+        "maximum": 120,
+        "advanced": true,
+        "showWhen": { "field": "charging_mode", "equals": "departure" },
+        "description": "Extra minutes added before the latest start so charging is done before departure."
+      },
+      "timezone": {
+        "type": "string",
+        "title": "Timezone",
+        "placeholder": "Europe/Rome",
+        "advanced": true,
+        "showWhen": { "field": "charging_mode", "equals": "departure" },
+        "description": "IANA timezone for the departure time and cheap hours. Empty uses the hub's timezone."
       },
       "interval_seconds": {
         "type": "integer",

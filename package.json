@@ -1,7 +1,7 @@
 {
   "name": "doimus-charge-planner",
-  "version": "0.1.0",
-  "description": "Local solar-surplus EV charge planner using the hub solar forecast, charger state and EV state of charge",
+  "version": "0.2.0",
+  "description": "Local EV charge planner: solar-surplus charging and departure-time planning with cheap hours",
   "license": "MIT",
   "main": "index.js",
   "doimus": {

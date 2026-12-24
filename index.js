@@ -91,15 +91,92 @@ function truthyOn(value) {
   return value === true || value === 1 || value === "1" || value === "true";
 }
 
+function parseClock(text) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(text || "").trim());
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour > 23 || minute > 59) return null;
+  return hour * 60 + minute;
+}
+
+function parseWindows(text) {
+  return String(text || "")
+    .split(",")
+    .map((segment) => segment.trim())
+    .filter(Boolean)
+    .map((segment) => {
+      const match = /^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/.exec(segment);
+      if (!match) return null;
+      const [sh, sm, eh, em] = [1, 2, 3, 4].map((i) => Number(match[i]));
+      if (sh > 23 || eh > 23 || sm > 59 || em > 59) return null;
+      return { start: sh * 60 + sm, end: eh * 60 + em };
+    })
+    .filter(Boolean);
+}
+
+function clockText(minutes) {
+  const h = Math.floor(minutes / 60) % 24;
+  const m = Math.round(minutes) % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+function localMinutes(now, timezone) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: timezone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date(now));
+    const hour = Number(parts.find((p) => p.type === "hour").value) % 24;
+    return hour * 60 + Number(parts.find((p) => p.type === "minute").value);
+  } catch {
+    const d = new Date(now);
+    return d.getHours() * 60 + d.getMinutes();
+  }
+}
+
+function inCheapWindow(minutes, windows) {
+  return windows.find((window) =>
+    window.start === window.end
+      ? minutes === window.start
+      : window.start < window.end
+        ? minutes >= window.start && minutes < window.end
+        : minutes >= window.start || minutes < window.end) || null;
+}
+
+function nextCheapStart(minutes, windows) {
+  let best = null;
+  for (const window of windows) {
+    const delta = (window.start - minutes + 1440) % 1440;
+    if (best === null || delta < best.delta) best = { delta, start: window.start };
+  }
+  return best ? clockText(best.start) : "";
+}
+
+function windowsText(windows) {
+  return windows.length ? windows.map((w) => `${clockText(w.start)}–${clockText(w.end)}`).join(", ") : "not set";
+}
+
 function readConfig(raw) {
   const cfg = raw && typeof raw === "object" ? raw : {};
   const minSurplus = clamp(num(cfg.min_surplus_w, 1400), 0, 20000);
+  const defaultTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const departureMinutes = parseClock(cfg.departure_time || "07:30");
   return {
+    mode: cfg.charging_mode === "departure" ? "departure" : "solar",
     pvKwp: clamp(num(cfg.pv_kwp, 3), 0.1, 100),
     houseLoadW: clamp(num(cfg.house_load_w, 300), 0, 10000),
     minSurplusW: minSurplus,
     stopSurplusW: clamp(num(cfg.stop_surplus_w, 900), 0, minSurplus),
     targetSoc: clamp(num(cfg.target_soc_percent, 80), 20, 100),
+    departureMinutes: departureMinutes === null ? 7 * 60 + 30 : departureMinutes,
+    batteryKwh: clamp(num(cfg.battery_kwh, 60), 5, 200),
+    chargerKw: clamp(num(cfg.charger_power_kw, 7.4), 1, 50),
+    bufferMinutes: clamp(num(cfg.buffer_minutes, 10), 0, 120),
+    cheapWindows: parseWindows(cfg.cheap_hours === undefined ? "22:00-06:00" : cfg.cheap_hours),
+    timezone: String(cfg.timezone || "").trim() || defaultTz,
     intervalMs: clamp(num(cfg.interval_seconds, 120), 30, 3600) * 1000,
     overrideMs: clamp(num(cfg.override_minutes, 30), 0, 480) * 60000,
   };
@@ -243,8 +320,147 @@ function detailsFor(current, slots, cfg, nowSec) {
   return lines.slice(0, 12).join("\n");
 }
 
+function departurePlan(current, now) {
+  const cfg = current.cfg;
+  const minutes = localMinutes(now, cfg.timezone);
+  let until = cfg.departureMinutes - minutes;
+  if (until < 0) until += 1440;
+  const departureMs = now + until * 60000;
+  const cheapWindow = inCheapWindow(minutes, cfg.cheapWindows);
+  return {
+    departureMs,
+    untilMinutes: until,
+    depText: clockText(cfg.departureMinutes),
+    cheapWindow,
+    cheap: Boolean(cheapWindow),
+    nextCheap: nextCheapStart(minutes, cfg.cheapWindows),
+  };
+}
+
+function evaluateDeparture(current) {
+  const now = Number(current.now());
+  const cfg = current.cfg;
+  const charger = pickCharger(current);
+  const socInfo = findSoc(current);
+  const plugged = isPlugged(charger);
+  const timing = departurePlan(current, now);
+  let plan = "waiting";
+  let statusText = "Waiting for a charge plan";
+  let override = false;
+  let neededKwh = 0;
+  let neededMs = 0;
+  let latestStart = timing.departureMs;
+  let expectedSoc = null;
+
+  if (socInfo) {
+    neededKwh = Math.max(0, ((cfg.targetSoc - socInfo.soc) / 100) * cfg.batteryKwh);
+    neededMs = neededKwh > 0 ? (neededKwh / cfg.chargerKw) * 3600000 + cfg.bufferMinutes * 60000 : 0;
+    latestStart = timing.departureMs - neededMs;
+    if (now >= latestStart) {
+      const minutesLeft = Math.max(0, (timing.departureMs - now) / 60000);
+      expectedSoc = Math.min(100, socInfo.soc + ((minutesLeft / 60) * cfg.chargerKw / cfg.batteryKwh) * 100);
+    }
+  }
+
+  if (!current.enabled) {
+    plan = "paused";
+    statusText = "Charge planning paused";
+  } else if (!charger) {
+    plan = "no_charger";
+    statusText = "No charger";
+  } else if (!plugged) {
+    plan = "idle";
+    statusText = "Charger idle";
+  } else if (!socInfo) {
+    plan = "set_soc";
+    statusText = "Set the starting charge";
+  } else if (current.overrides.get(charger.id) > now) {
+    override = true;
+    plan = "override";
+    statusText = "Paused — charger changed by hand";
+  } else if (socInfo.soc >= cfg.targetSoc) {
+    plan = "target";
+    statusText = `Ready for ${timing.depText} — ${Math.round(socInfo.soc)}%`;
+    if (truthyOn(charger.state.on)) {
+      current.api.setDeviceValue(charger.id, "on", false);
+      charger.state.on = false;
+      current.lastIssued.set(charger.id, { value: false, at: now });
+      log("info", `${labelFor(charger)}: stop charging (target ${cfg.targetSoc}% reached)`);
+    }
+  } else {
+    const wantOn = timing.cheap || now >= latestStart;
+    const onNow = truthyOn(charger.state.on);
+    if (wantOn !== onNow) {
+      current.api.setDeviceValue(charger.id, "on", wantOn);
+      charger.state.on = wantOn;
+      current.lastIssued.set(charger.id, { value: wantOn, at: now });
+      current.overrides.delete(charger.id);
+      log("info", `${labelFor(charger)}: ${wantOn ? "start" : "stop"} charging (departure ${timing.depText}, ${Math.round(socInfo.soc)}%)`);
+    }
+    if (wantOn) {
+      plan = timing.cheap && now < latestStart ? "cheap" : "charging";
+      if (now >= latestStart && expectedSoc !== null && expectedSoc < cfg.targetSoc - 0.5) {
+        statusText = `Charging — short of ${timing.depText} (about ${Math.round(expectedSoc)}%)`;
+      } else if (timing.cheap && now < latestStart) {
+        statusText = `Charging during cheap hours — ${Math.round(socInfo.soc)}%`;
+      } else {
+        statusText = `Charging — ${Math.round(socInfo.soc)}% (target ${cfg.targetSoc}% by ${timing.depText})`;
+      }
+    } else {
+      plan = "waiting";
+      const startAt = clockText(localMinutes(latestStart, cfg.timezone));
+      if (cfg.cheapWindows.length && timing.nextCheap) {
+        statusText = `Waiting — cheap hours from ${timing.nextCheap} (latest start ${startAt})`;
+      } else {
+        statusText = `Waiting — charging starts by ${startAt} for ${timing.depText}`;
+      }
+    }
+  }
+
+  const lines = [`Departure: ${timing.depText} (in ${Math.floor(timing.untilMinutes / 60)} h ${timing.untilMinutes % 60} min) — target ${cfg.targetSoc}%.`];
+  if (socInfo) {
+    lines.push(`Need ${round(neededKwh, 1)} kWh (~${Math.round(neededMs / 60000)} min at ${cfg.chargerKw} kW + ${cfg.bufferMinutes} min buffer).`);
+    if (neededKwh > 0) {
+      const late = now >= latestStart;
+      lines.push(`Latest start: ${clockText(localMinutes(latestStart, cfg.timezone))}${late ? " — charging now" : ""}.`);
+    }
+    if (now >= latestStart && expectedSoc !== null && neededKwh > 0) {
+      const note = expectedSoc < cfg.targetSoc - 0.5 ? " — below target" : "";
+      lines.push(`At departure: about ${Math.round(expectedSoc)}%${note}.`);
+    } else if (neededKwh > 0) {
+      lines.push(`On track for ${cfg.targetSoc}% by ${timing.depText}.`);
+    }
+  }
+  lines.push(`Cheap hours: ${windowsText(cfg.cheapWindows)}.`);
+
+  const subtitle = !current.enabled ? "Paused — charge planning is off" : statusText;
+  const patch = {
+    on: current.enabled,
+    plan,
+    status_text: statusText,
+    surplus_w: "",
+    expected_solar_w: "",
+    target_soc: cfg.targetSoc,
+    soc_pct: socInfo ? Math.round(socInfo.soc) : "",
+    charger: deadlineFreeName(charger, override),
+    connected: plugged,
+    charging: charger ? truthyOn(charger.state.on) : false,
+    next_window: timing.depText,
+    details: lines.join("\n"),
+  };
+  current.api.updateDeviceState(STATUS_ID, patch);
+  if (subtitle !== current.subtitle) {
+    current.subtitle = subtitle;
+    current.api.registerDevice(statusDevice(patch, subtitle));
+  }
+}
+
 function evaluate(current) {
   if (!current || current.stopped) return;
+  if (current.cfg.mode === "departure") {
+    evaluateDeparture(current);
+    return;
+  }
   const now = Number(current.now());
   const nowSec = Math.floor(now / 1000);
   const cfg = current.cfg;
@@ -382,10 +598,13 @@ function start(config, api) {
     now: nowMs,
   };
 
+  const departure = cfg.mode === "departure";
   const initialPatch = {
     on: state.enabled,
-    plan: state.enabled ? "no_forecast" : "paused",
-    status_text: state.enabled ? "Waiting for solar forecast" : "Charge planning paused",
+    plan: state.enabled ? (departure ? "waiting" : "no_forecast") : "paused",
+    status_text: state.enabled
+      ? (departure ? "Waiting for a charge plan" : "Waiting for solar forecast")
+      : "Charge planning paused",
     surplus_w: "",
     expected_solar_w: "",
     target_soc: cfg.targetSoc,
@@ -394,11 +613,13 @@ function start(config, api) {
     connected: false,
     charging: false,
     next_window: "",
-    details: "No solar forecast data yet.",
+    details: departure ? "Choose the departure time and target." : "No solar forecast data yet.",
   };
   state.api.registerDevice(statusDevice(
     initialPatch,
-    state.enabled ? "Waiting for the solar forecast (weather service)" : "Paused — charge planning is off",
+    state.enabled
+      ? (departure ? "Waiting for the charger and EV charge" : "Waiting for the solar forecast (weather service)")
+      : "Paused — charge planning is off",
   ));
 
   state.disposers.push(
@@ -420,11 +641,24 @@ function start(config, api) {
       if (!current.enabled) {
         return { ok: false, message: "Charge Planner is paused — switch it on first." };
       }
+      const charger = pickCharger(current);
+      if (current.cfg.mode === "departure") {
+        if (!charger) return { ok: false, message: "No car charger found — install Daze or OCPP." };
+        if (!isPlugged(charger)) return { ok: false, message: "Charger idle — plug in to plan a departure charge." };
+        const socInfo = findSoc(current);
+        if (!socInfo) return { ok: false, message: "Set the starting charge in EV Charging first." };
+        const timing = departurePlan(current, Number(current.now()));
+        const neededKwh = Math.max(0, ((current.cfg.targetSoc - socInfo.soc) / 100) * current.cfg.batteryKwh);
+        const neededMinutes = Math.round(((neededKwh / current.cfg.chargerKw) * 60) + current.cfg.bufferMinutes);
+        return {
+          ok: true,
+          message: `Charge ${Math.round(socInfo.soc)}% → ${current.cfg.targetSoc}% by ${timing.depText}: about ${round(neededKwh, 1)} kWh in ${neededMinutes} min.`,
+        };
+      }
       const slots = solarSlots(current);
       if (!slots.length) {
         return { ok: false, message: "Waiting for the solar forecast from the weather service." };
       }
-      const charger = pickCharger(current);
       if (!charger) return { ok: false, message: "No car charger found — install Daze or OCPP." };
       if (!isPlugged(charger)) return { ok: false, message: "Charger idle — plug in to plan a solar charge." };
       const socInfo = findSoc(current);
