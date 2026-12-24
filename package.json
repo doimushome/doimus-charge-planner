@@ -1,6 +1,6 @@
 {
   "name": "doimus-charge-planner",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Local EV charge planner: solar-surplus charging and departure-time planning with cheap hours",
   "license": "MIT",
   "main": "index.js",

@@ -326,13 +326,11 @@ function departurePlan(current, now) {
   let until = cfg.departureMinutes - minutes;
   if (until < 0) until += 1440;
   const departureMs = now + until * 60000;
-  const cheapWindow = inCheapWindow(minutes, cfg.cheapWindows);
   return {
     departureMs,
     untilMinutes: until,
     depText: clockText(cfg.departureMinutes),
-    cheapWindow,
-    cheap: Boolean(cheapWindow),
+    cheap: Boolean(inCheapWindow(minutes, cfg.cheapWindows)),
     nextCheap: nextCheapStart(minutes, cfg.cheapWindows),
   };
 }
