@@ -82,9 +82,8 @@ function clamp(n, lo, hi) {
   return Math.min(hi, Math.max(lo, n));
 }
 
-function round(n, places) {
-  const factor = 10 ** places;
-  return Math.round(n * factor) / factor;
+function round1(n) {
+  return Math.round(n * 10) / 10;
 }
 
 function truthyOn(value) {
@@ -138,12 +137,12 @@ function localMinutes(now, timezone) {
 }
 
 function inCheapWindow(minutes, windows) {
-  return windows.find((window) =>
+  return windows.some((window) =>
     window.start === window.end
       ? minutes === window.start
       : window.start < window.end
         ? minutes >= window.start && minutes < window.end
-        : minutes >= window.start || minutes < window.end) || null;
+        : minutes >= window.start || minutes < window.end);
 }
 
 function nextCheapStart(minutes, windows) {
@@ -293,13 +292,13 @@ function nextWindow(slots, cfg, nowSec) {
       break;
     }
   }
-  if (!start) return { text: "", start };
+  if (!start) return "";
   const from = slotLabel(start);
   const to = slotEndLabel(last || start);
-  return { text: from && to ? `${from}–${to}` : "", start };
+  return from && to ? `${from}–${to}` : "";
 }
 
-function detailsFor(current, slots, cfg, nowSec) {
+function detailsFor(slots, cfg, nowSec) {
   const lines = [];
   const currentSlot = slots.find((slot) => slot.epoch <= nowSec && nowSec < slot.epoch + 3600) ||
     slots.find((slot) => slot.epoch > nowSec);
@@ -330,7 +329,7 @@ function departurePlan(current, now) {
     departureMs,
     untilMinutes: until,
     depText: clockText(cfg.departureMinutes),
-    cheap: Boolean(inCheapWindow(minutes, cfg.cheapWindows)),
+    cheap: inCheapWindow(minutes, cfg.cheapWindows),
     nextCheap: nextCheapStart(minutes, cfg.cheapWindows),
   };
 }
@@ -417,7 +416,7 @@ function evaluateDeparture(current) {
 
   const lines = [`Departure: ${timing.depText} (in ${Math.floor(timing.untilMinutes / 60)} h ${timing.untilMinutes % 60} min) — target ${cfg.targetSoc}%.`];
   if (socInfo) {
-    lines.push(`Need ${round(neededKwh, 1)} kWh (~${Math.round(neededMs / 60000)} min at ${cfg.chargerKw} kW + ${cfg.bufferMinutes} min buffer).`);
+    lines.push(`Need ${round1(neededKwh)} kWh (~${Math.round(neededMs / 60000)} min at ${cfg.chargerKw} kW + ${cfg.bufferMinutes} min buffer).`);
     if (neededKwh > 0) {
       const late = now >= latestStart;
       lines.push(`Latest start: ${clockText(localMinutes(latestStart, cfg.timezone))}${late ? " — charging now" : ""}.`);
@@ -528,9 +527,9 @@ function evaluate(current) {
       subtitle = `Charging on solar surplus — ${Math.round(surplusW)} W expected surplus`;
     } else {
       plan = "waiting";
-      statusText = window.text ? "Waiting for solar surplus" : "No surplus forecast today";
-      subtitle = window.text
-        ? `Waiting for surplus — best window ${window.text}`
+      statusText = window ? "Waiting for solar surplus" : "No surplus forecast today";
+      subtitle = window
+        ? `Waiting for surplus — best window ${window}`
         : "Waiting for surplus — no surplus window forecast";
     }
   }
@@ -539,15 +538,15 @@ function evaluate(current) {
     on: current.enabled,
     plan,
     status_text: statusText,
-    surplus_w: slot ? round(surplusW, 0) : "",
-    expected_solar_w: slot ? round(expectedSolarW, 0) : "",
+    surplus_w: slot ? Math.round(surplusW) : "",
+    expected_solar_w: slot ? Math.round(expectedSolarW) : "",
     target_soc: cfg.targetSoc,
     soc_pct: socInfo ? Math.round(socInfo.soc) : "",
     charger: deadlineFreeName(charger, override),
     connected: plugged,
     charging: charger ? truthyOn(charger.state.on) : false,
-    next_window: window.text,
-    details: detailsFor(current, slots, cfg, nowSec),
+    next_window: window,
+    details: detailsFor(slots, cfg, nowSec),
   };
   current.api.updateDeviceState(STATUS_ID, patch);
   if (subtitle !== current.subtitle) {
@@ -650,7 +649,7 @@ function start(config, api) {
         const neededMinutes = Math.round(((neededKwh / current.cfg.chargerKw) * 60) + current.cfg.bufferMinutes);
         return {
           ok: true,
-          message: `Charge ${Math.round(socInfo.soc)}% → ${current.cfg.targetSoc}% by ${timing.depText}: about ${round(neededKwh, 1)} kWh in ${neededMinutes} min.`,
+          message: `Charge ${Math.round(socInfo.soc)}% → ${current.cfg.targetSoc}% by ${timing.depText}: about ${round1(neededKwh)} kWh in ${neededMinutes} min.`,
         };
       }
       const slots = solarSlots(current);
@@ -667,7 +666,7 @@ function start(config, api) {
       const slot = slots.find((item) => item.epoch <= nowSec && nowSec < item.epoch + 3600);
       const surplus = slot ? surplusFor(slot, current.cfg) : 0;
       const window = nextWindow(slots, current.cfg, nowSec);
-      const suffix = window.text ? ` Best window ${window.text}.` : "";
+      const suffix = window ? ` Best window ${window}.` : "";
       return {
         ok: true,
         message: `Charge ${Math.round(socInfo.soc)}% (target ${current.cfg.targetSoc}%), surplus ${Math.round(surplus)} W.${suffix}`,
@@ -740,9 +739,5 @@ function __tick() {
 function __setNow(fn) {
   clockOverride = fn || null;
 }
-function __status() {
-  if (!state) return null;
-  return { mirrored: state.mirror.size, enabled: state.enabled };
-}
 
-module.exports = { start, setConfig, stop, __tick, __setNow, __status };
+module.exports = { start, setConfig, stop, __tick, __setNow };
