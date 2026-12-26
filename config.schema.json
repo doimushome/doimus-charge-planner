@@ -108,6 +108,12 @@
         "showWhen": { "field": "charging_mode", "equals": "departure" },
         "description": "IANA timezone for the departure time and cheap hours. Empty uses the hub's timezone."
       },
+      "notify": {
+        "type": "boolean",
+        "title": "Send notifications",
+        "default": true,
+        "description": "Send a push notification when charging starts and stops."
+      },
       "interval_seconds": {
         "type": "integer",
         "title": "Check interval (seconds)",

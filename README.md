@@ -43,7 +43,8 @@ charger; no hardware, account or cloud of its own.
 
 ## Setup
 
-1. Install the plugin. It needs no credentials.
+1. Install the plugin (`devices:read`, `devices:write`, `devices:virtual` and
+   `notifications`). It needs no credentials.
 2. Install a Daze or OCPP charger plugin and **EV Charging** (`doimus-ev-car`)
    with a known state of charge.
 3. Solar mode: set the hub location (for the solar forecast) and **Solar array
@@ -66,6 +67,7 @@ charger; no hardware, account or cloud of its own.
 | Cheap hours | 22:00-06:00 | Departure mode cheap window(s). |
 | Departure buffer (min) | 10 | Departure mode safety margin. |
 | Check interval (s) | 120 | How often the plan is evaluated. |
+| Send notifications | on | Push when charging starts and stops. |
 | Respect hand changes (min) | 30 | Pause planning after a manual charger switch. |
 
 ## Limits

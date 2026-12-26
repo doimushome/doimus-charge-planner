@@ -46,6 +46,12 @@ function log(level, message) {
   }
 }
 
+function notify(current, body) {
+  if (!current || !current.cfg.notify) return;
+  if (typeof current.api.notify !== "function") return;
+  current.api.notify("Charge Planner", body, { deviceId: STATUS_ID });
+}
+
 function dataFile() {
   const dir = process.env.DOIMUS_DATA || path.join(process.env.HOME || ".", ".doimus");
   return path.join(dir, DATA_FILE);
@@ -178,6 +184,7 @@ function readConfig(raw) {
     timezone: String(cfg.timezone || "").trim() || defaultTz,
     intervalMs: clamp(num(cfg.interval_seconds, 120), 30, 3600) * 1000,
     overrideMs: clamp(num(cfg.override_minutes, 30), 0, 480) * 60000,
+    notify: cfg.notify !== false,
   };
 }
 
@@ -383,6 +390,7 @@ function evaluateDeparture(current) {
       charger.state.on = false;
       current.lastIssued.set(charger.id, { value: false, at: now });
       log("info", `${labelFor(charger)}: stop charging (target ${cfg.targetSoc}% reached)`);
+      notify(current, `${labelFor(charger)} stopped charging — target ${cfg.targetSoc}% reached`);
     }
   } else {
     const wantOn = timing.cheap || now >= latestStart;
@@ -393,6 +401,7 @@ function evaluateDeparture(current) {
       current.lastIssued.set(charger.id, { value: wantOn, at: now });
       current.overrides.delete(charger.id);
       log("info", `${labelFor(charger)}: ${wantOn ? "start" : "stop"} charging (departure ${timing.depText}, ${Math.round(socInfo.soc)}%)`);
+      notify(current, `${labelFor(charger)} ${wantOn ? "started" : "stopped"} charging`);
     }
     if (wantOn) {
       plan = timing.cheap && now < latestStart ? "cheap" : "charging";
@@ -509,6 +518,7 @@ function evaluate(current) {
       charger.state.on = false;
       current.lastIssued.set(charger.id, { value: false, at: now });
       log("info", `${labelFor(charger)}: stop charging (target ${cfg.targetSoc}% reached)`);
+      notify(current, `${labelFor(charger)} stopped charging — target ${cfg.targetSoc}% reached`);
     }
   } else {
     const onNow = truthyOn(charger.state.on);
@@ -519,6 +529,7 @@ function evaluate(current) {
       current.lastIssued.set(charger.id, { value: wantOn, at: now });
       current.overrides.delete(charger.id);
       log("info", `${labelFor(charger)}: ${wantOn ? "start" : "stop"} charging (surplus ${Math.round(surplusW)} W)`);
+      notify(current, `${labelFor(charger)} ${wantOn ? "started" : "stopped"} charging`);
     }
     const charging = truthyOn(charger.state.on);
     if (charging) {
